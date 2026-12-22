@@ -771,6 +771,7 @@
             const rows = [];
             const wvSupported = keySystemResults.find(k => k.id === 'com.widevine.alpha')?.supported;
             const prSupported = keySystemResults.find(k => k.id === 'com.microsoft.playready.recommendation')?.supported;
+            const pr3000Supported = keySystemResults.find(k => k.id === 'com.microsoft.playready.recommendation.3000')?.supported;
 
             const wvLevels = [
                 { robustness: 'HW_SECURE_ALL', label: 'Widevine L1 (硬件安全路径)', rank: 'L1' },
@@ -844,6 +845,24 @@
                 }
             }
 
+            if (pr3000Supported) {
+                const videoAccess = await tryRequestAccess('com.microsoft.playready.recommendation.3000', [
+                    { initDataTypes: ['cenc'], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"', robustness: '3000' }] },
+                    { initDataTypes: ['cenc'], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }] }
+                ]);
+                const audioAccess = await tryRequestAccess('com.microsoft.playready.recommendation.3000', [
+                    { initDataTypes: ['cenc'], audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"', robustness: '3000' }] },
+                    { initDataTypes: ['cenc'], audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }] }
+                ]);
+                rows.push({
+                    drm: 'PlayReady (SL3000)',
+                    robustness: '3000',
+                    label: 'PlayReady SL3000 (硬件级)',
+                    video: Boolean(videoAccess),
+                    audio: Boolean(audioAccess)
+                });
+            }
+
             reportData.robustness = { highestWidevine: highestWv, details: rows };
 
             const tbody = document.getElementById('robustnessBody');
@@ -862,15 +881,16 @@
             }
 
             // 更新概览
+            const prHint = pr3000Supported ? ' · 另有 PlayReady SL3000' : (prSupported ? ' · 另有 PlayReady' : '');
             if (!wvSupported) {
                 document.getElementById('sumLevel').textContent = '不支持 Widevine';
-                document.getElementById('sumLevelSub').textContent = prSupported ? '已检测到 PlayReady' : '仅支持其他或无 DRM';
+                document.getElementById('sumLevelSub').textContent = pr3000Supported ? '已检测到 PlayReady SL3000' : (prSupported ? '已检测到 PlayReady' : '仅支持其他或无 DRM');
             } else if (highestWv) {
                 document.getElementById('sumLevel').textContent = highestWv.rank;
-                document.getElementById('sumLevelSub').textContent = highestWv.robustness;
+                document.getElementById('sumLevelSub').textContent = highestWv.robustness + prHint;
             } else {
                 document.getElementById('sumLevel').textContent = '未知';
-                document.getElementById('sumLevelSub').textContent = '所有标准 Robustness 均未通过';
+                document.getElementById('sumLevelSub').textContent = '所有标准 Robustness 均未通过' + prHint;
             }
 
             return highestWv;
@@ -885,7 +905,7 @@
             const versions = ['1.0', '1.1', '1.2', '1.3', '1.4', '2.0', '2.1', '2.2', '2.3'];
 
             const wv = keySystemResults.find(k => k.id === 'com.widevine.alpha' && k.supported);
-            const pr = keySystemResults.find(k => k.id === 'com.microsoft.playready.recommendation' && k.supported);
+            const pr = keySystemResults.find(k => (k.id === 'com.microsoft.playready.recommendation' || k.id === 'com.microsoft.playready.recommendation.3000') && k.supported);
             const target = wv || pr;
 
             if (!target) {
@@ -1021,6 +1041,7 @@
             const target =
                 keySystemResults.find(k => k.id === 'com.widevine.alpha' && k.supported) ||
                 keySystemResults.find(k => k.id === 'com.microsoft.playready.recommendation' && k.supported) ||
+                keySystemResults.find(k => k.id === 'com.microsoft.playready.recommendation.3000' && k.supported) ||
                 keySystemResults.find(k => k.id === 'com.apple.fps' && k.supported) ||
                 keySystemResults.find(k => k.supported);
 
@@ -1037,8 +1058,9 @@
             desc.textContent = `检测目标: ${target.name} (${target.id})`;
             const isWv = target.id === 'com.widevine.alpha';
             const isPr = target.id === 'com.microsoft.playready.recommendation';
+            const isPr3000 = target.id === 'com.microsoft.playready.recommendation.3000';
             const baseRob = isWv ? 'SW_SECURE_CRYPTO' : (isPr ? '2000' : '');
-            const hwRob = isWv ? 'HW_SECURE_ALL' : (isPr ? '3000' : '');
+            const hwRob = isWv ? 'HW_SECURE_ALL' : ((isPr || isPr3000) ? '3000' : '');
 
             const results = [];
             for (const item of CODEC_LIST) {
@@ -1363,7 +1385,7 @@
                     badgeEl.className = 'badge warn';
                     badgeEl.textContent = '超时 / 未获取到明文';
                     outputEl.textContent = '未能获取到 Widevine Client ID（可能请求许可证服务器超时、被网络拦截，或 CDM 启用了隐私模式且未返回明文）。\n可展开下方握手日志查看详情。';
-                    reportData.widevineClientId = { status: 'timeout', sessionType };
+                    reportData.widevineClientId = { status: 'timeout', sessionType, logs: [...logs] };
                     finishDone();
                 }
             }, 15000);
@@ -1454,7 +1476,8 @@
                         reportData.widevineClientId = {
                             status: 'proxy_error',
                             sessionType,
-                            error: error.message
+                            error: error.message,
+                            logs: [...logs]
                         };
                     }
                 }
@@ -1488,7 +1511,7 @@
                 badgeEl.className = 'badge err';
                 badgeEl.textContent = '初始化失败';
                 outputEl.textContent = `Widevine 初始化失败: ${error.name ? error.name + ': ' : ''}${error.message}`;
-                reportData.widevineClientId = { status: 'error', error: error.message };
+                reportData.widevineClientId = { status: 'error', error: error.message, logs: [...logs] };
                 return { status: "error", message: error.message };
             }
         }
